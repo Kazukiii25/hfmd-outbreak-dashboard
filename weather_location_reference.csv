@@ -1,0 +1,15 @@
+location_id,latitude,longitude,elevation,utc_offset_seconds,timezone,timezone_abbreviation,region
+0,1.5,103.75,28.0,28800,Asia/Kuala_Lumpur,GMT+8,southern
+1,2.25,102.25,7.0,28800,Asia/Kuala_Lumpur,GMT+8,southern
+2,2.75,102.0,58.0,28800,Asia/Kuala_Lumpur,GMT+8,southern
+3,6.5,100.25,7.0,28800,Asia/Kuala_Lumpur,GMT+8,northern
+4,6.25,100.25,3.0,28800,Asia/Kuala_Lumpur,GMT+8,northern
+5,5.5,100.5,7.0,28800,Asia/Kuala_Lumpur,GMT+8,northern
+6,4.5,101.0,46.0,28800,Asia/Kuala_Lumpur,GMT+8,northern
+7,3.0,101.5,66.0,28800,Asia/Kuala_Lumpur,GMT+8,central
+8,3.25,101.75,47.0,28800,Asia/Kuala_Lumpur,GMT+8,central
+9,6.0,102.25,6.0,28800,Asia/Kuala_Lumpur,GMT+8,east_coast
+10,5.25,103.0,11.0,28800,Asia/Kuala_Lumpur,GMT+8,east_coast
+11,3.75,103.25,8.0,28800,Asia/Kuala_Lumpur,GMT+8,east_coast
+12,1.5,110.25,5.0,28800,Asia/Kuching,GMT+8,borneo
+13,6.0,116.25,19.0,28800,Asia/Kuching,GMT+8,borneo
