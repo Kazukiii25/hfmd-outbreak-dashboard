@@ -149,27 +149,18 @@ for idx, reg in enumerate(region_order):
 min_d, max_d = df["week_start"].min().date(), df["week_start"].max().date()
 f_col1, f_col2, f_col3 = st.columns([2, 1, 1])
 with f_col1:
-    date_range = st.date_input(
+    date_range = st.slider(
         "Week Start Date Window",
-        value=(min_d, max_d),
         min_value=min_d,
         max_value=max_d,
+        value=(min_d, max_d),
     )
 with f_col2:
     sensitivity = st.slider("Alert Sensitivity Adjustment", 0.7, 1.3, 1.0, 0.05)
 with f_col3:
     chart_mode = st.selectbox("Fever Chart View", ["Bars + Threshold Line", "Line + 4-Week Rolling Avg"])
 
-if isinstance(date_range, tuple) and len(date_range) == 2:
-    start_dt, end_dt = pd.to_datetime(date_range[0]), pd.to_datetime(date_range[1])
-elif isinstance(date_range, tuple) and len(date_range) == 1:
-    start_dt = end_dt = pd.to_datetime(date_range[0])
-else:
-    start_dt = end_dt = pd.to_datetime(date_range)
-
-if start_dt > end_dt:
-    start_dt, end_dt = end_dt, start_dt
-
+start_dt, end_dt = pd.to_datetime(date_range[0]), pd.to_datetime(date_range[1])
 window_df = df[(df["week_start"] >= start_dt) & (df["week_start"] <= end_dt)].copy()
 
 active_reg = st.session_state.selected_region
