@@ -202,16 +202,19 @@ with tab1:
 
     with up_left:
         st.markdown('<div class="panel-card"><strong>Regional Outbreak Surveillance Heat Map</strong></div>', unsafe_allow_html=True)
-        
-        # Map controls
+
         map_col1, map_col2 = st.columns([1, 1])
         with map_col1:
-            map_type = st.radio("Map Display Mode", ["Satellite Heatmap", "Station Points"], horizontal=True, label_visibility="collapsed")
+            map_type = st.radio(
+                "Map Display Mode",
+                ["Satellite Heatmap", "Station Points"],
+                horizontal=True,
+                label_visibility="collapsed",
+            )
         with map_col2:
             heat_radius = st.slider("Heat Intensity Radius", 20, 70, 45, 5)
 
         if not locs_df.empty:
-            # Merge latest cases with station coordinates
             latest_by_reg = (
                 window_df.sort_values("week_start")
                 .groupby("region", as_index=False)
@@ -220,21 +223,19 @@ with tab1:
             map_df = locs_df.merge(latest_by_reg, on="region", how="left")
             map_df["Cases"] = map_df["hfmd_cases"].fillna(0)
             map_df["Location Label"] = map_df["region"].str.replace("_", " ").str.title()
-            
-            # Map center and zoom settings based on selected region
+
             region_centers = {
-                "southern": {"lat": 2.2, "lon": 102.5, "zoom": 7.5},      # Centers around Negeri Sembilan, Melaka, Johor
-                "central": {"lat": 3.15, "lon": 101.65, "zoom": 8.5},     # Centers around KL / Selangor
-                "northern": {"lat": 5.5, "lon": 100.8, "zoom": 7.5},      # Northern Peninsular
-                "east_coast": {"lat": 4.8, "lon": 102.8, "zoom": 7.0},    # East Coast Peninsular
-                "borneo": {"lat": 3.8, "lon": 113.8, "zoom": 6.2},        # Sarawak & Sabah
-                "all_malaysia": {"lat": 4.3, "lon": 108.8, "zoom": 5.2},  # Full Malaysia view
+                "southern": {"lat": 2.2, "lon": 102.5, "zoom": 7.5},
+                "central": {"lat": 3.15, "lon": 101.65, "zoom": 8.5},
+                "northern": {"lat": 5.5, "lon": 100.8, "zoom": 7.5},
+                "east_coast": {"lat": 4.8, "lon": 102.8, "zoom": 7.0},
+                "borneo": {"lat": 3.8, "lon": 113.8, "zoom": 6.2},
+                "all_malaysia": {"lat": 4.3, "lon": 108.8, "zoom": 5.2},
             }
             c_info = region_centers.get(active_reg, region_centers["all_malaysia"])
 
             if map_type == "Satellite Heatmap":
-                # Glowing density heat map using Esri Satellite imagery
-                fig_map = px.density_mapbox(
+                fig_map = px.density_map(
                     map_df,
                     lat="latitude",
                     lon="longitude",
@@ -242,6 +243,7 @@ with tab1:
                     radius=heat_radius,
                     center=dict(lat=c_info["lat"], lon=c_info["lon"]),
                     zoom=c_info["zoom"],
+                    map_style="satellite",
                     color_continuous_scale="YlOrRd",
                     hover_name="Location Label",
                     hover_data=["temperature_mean_c", "rainfall_mm", "Cases"],
@@ -249,8 +251,7 @@ with tab1:
                     height=280,
                 )
             else:
-                # Bubble map
-                fig_map = px.scatter_mapbox(
+                fig_map = px.scatter_map(
                     map_df,
                     lat="latitude",
                     lon="longitude",
@@ -262,22 +263,12 @@ with tab1:
                     size_max=22,
                     center=dict(lat=c_info["lat"], lon=c_info["lon"]),
                     zoom=c_info["zoom"],
+                    map_style="satellite",
                     template=PLOTLY_TEMPLATE,
                     height=280,
                 )
 
-            # Load Satellite Imagery via Esri World Imagery
             fig_map.update_layout(
-                mapbox_style="white-bg",
-                mapbox_layers=[
-                    {
-                        "below": "traces",
-                        "sourcetype": "raster",
-                        "source": [
-                            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-                        ],
-                    }
-                ],
                 coloraxis_colorbar=dict(
                     title="Cases",
                     thickness=12,
