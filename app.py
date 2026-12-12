@@ -201,42 +201,95 @@ with tab1:
     up_left, up_mid, up_right = st.columns([1.4, 1.0, 1.2])
 
     with up_left:
-        st.markdown('<div class="panel-card"><strong>Regional Weather & Surveillance Map</strong></div>', unsafe_allow_html=True)
+        st.markdown('<div class="panel-card"><strong>Regional Outbreak Surveillance Heat Map</strong></div>', unsafe_allow_html=True)
+        
+        # Map controls
+        map_col1, map_col2 = st.columns([1, 1])
+        with map_col1:
+            map_type = st.radio("Map Display Mode", ["Satellite Heatmap", "Station Points"], horizontal=True, label_visibility="collapsed")
+        with map_col2:
+            heat_radius = st.slider("Heat Intensity Radius", 20, 70, 45, 5)
+
         if not locs_df.empty:
+            # Merge latest cases with station coordinates
             latest_by_reg = (
                 window_df.sort_values("week_start")
                 .groupby("region", as_index=False)
                 .last()[["region", "hfmd_cases", "temperature_mean_c", "rainfall_mm"]]
             )
             map_df = locs_df.merge(latest_by_reg, on="region", how="left")
-            fig_map = px.scatter_geo(
-                map_df,
-                lat="latitude",
-                lon="longitude",
-                color="hfmd_cases",
-                size="hfmd_cases",
-                hover_name="region",
-                hover_data=["location_id", "temperature_mean_c", "rainfall_mm"],
-                color_continuous_scale="YlOrRd",
-                size_max=22,
-                template=PLOTLY_TEMPLATE,
-                height=290,
+            map_df["Cases"] = map_df["hfmd_cases"].fillna(0)
+            map_df["Location Label"] = map_df["region"].str.replace("_", " ").str.title()
+            
+            # Map center and zoom settings based on selected region
+            region_centers = {
+                "southern": {"lat": 2.2, "lon": 102.5, "zoom": 7.5},      # Centers around Negeri Sembilan, Melaka, Johor
+                "central": {"lat": 3.15, "lon": 101.65, "zoom": 8.5},     # Centers around KL / Selangor
+                "northern": {"lat": 5.5, "lon": 100.8, "zoom": 7.5},      # Northern Peninsular
+                "east_coast": {"lat": 4.8, "lon": 102.8, "zoom": 7.0},    # East Coast Peninsular
+                "borneo": {"lat": 3.8, "lon": 113.8, "zoom": 6.2},        # Sarawak & Sabah
+                "all_malaysia": {"lat": 4.3, "lon": 108.8, "zoom": 5.2},  # Full Malaysia view
+            }
+            c_info = region_centers.get(active_reg, region_centers["all_malaysia"])
+
+            if map_type == "Satellite Heatmap":
+                # Glowing density heat map using Esri Satellite imagery
+                fig_map = px.density_mapbox(
+                    map_df,
+                    lat="latitude",
+                    lon="longitude",
+                    z="Cases",
+                    radius=heat_radius,
+                    center=dict(lat=c_info["lat"], lon=c_info["lon"]),
+                    zoom=c_info["zoom"],
+                    color_continuous_scale="YlOrRd",
+                    hover_name="Location Label",
+                    hover_data=["temperature_mean_c", "rainfall_mm", "Cases"],
+                    template=PLOTLY_TEMPLATE,
+                    height=280,
+                )
+            else:
+                # Bubble map
+                fig_map = px.scatter_mapbox(
+                    map_df,
+                    lat="latitude",
+                    lon="longitude",
+                    color="Cases",
+                    size="Cases",
+                    hover_name="Location Label",
+                    hover_data=["temperature_mean_c", "rainfall_mm", "Cases"],
+                    color_continuous_scale="YlOrRd",
+                    size_max=22,
+                    center=dict(lat=c_info["lat"], lon=c_info["lon"]),
+                    zoom=c_info["zoom"],
+                    template=PLOTLY_TEMPLATE,
+                    height=280,
+                )
+
+            # Load Satellite Imagery via Esri World Imagery
+            fig_map.update_layout(
+                mapbox_style="white-bg",
+                mapbox_layers=[
+                    {
+                        "below": "traces",
+                        "sourcetype": "raster",
+                        "source": [
+                            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+                        ],
+                    }
+                ],
+                coloraxis_colorbar=dict(
+                    title="Cases",
+                    thickness=12,
+                    len=0.7,
+                    yanchor="middle",
+                    y=0.5,
+                ),
+                margin=dict(l=0, r=0, t=10, b=0),
             )
-            fig_map.update_geos(
-                scope="asia",
-                center={"lat": 4.2, "lon": 108.5},
-                projection_scale=4.2,
-                showland=True,
-                landcolor="#252b33",
-                showocean=True,
-                oceancolor="#13171d",
-                showcountries=True,
-                countrycolor="#475569",
-            )
-            fig_map.update_layout(margin=dict(l=0, r=0, t=10, b=0))
             st.plotly_chart(fig_map, use_container_width=True)
         else:
-            st.info("Upload weather_location_reference.csv to enable the station map.")
+            st.info("Upload weather_location_reference.csv to enable the station satellite heat map.")
 
     with up_mid:
         st.markdown('<div class="panel-card"><strong>Early Warning Risk Gauge</strong></div>', unsafe_allow_html=True)
