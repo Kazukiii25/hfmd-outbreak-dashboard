@@ -58,7 +58,14 @@ st.markdown(
 
 PLOTLY_TEMPLATE = "plotly_dark"
 
-# Member 3 (EDA) 1.5*IQR Upper Thresholds
+REGION_LABELS = {
+    "borneo": "Borneo",
+    "central": "Central",
+    "east_coast": "East Coast",
+    "northern": "Northern",
+    "southern": "Southern",
+}
+
 EDA_THRESHOLDS = {
     "borneo": {"q1": 74, "q3": 287, "iqr": 213, "upper": 607},
     "central": {"q1": 68, "q3": 348, "iqr": 280, "upper": 768},
@@ -67,7 +74,6 @@ EDA_THRESHOLDS = {
     "southern": {"q1": 27, "q3": 108, "iqr": 81, "upper": 230},
 }
 
-# Member 4 (Predictive ML) Summary Table (2018-2019 Holdout Set, n=520)
 ML_METRICS = pd.DataFrame(
     [
         {
@@ -100,10 +106,8 @@ ML_METRICS = pd.DataFrame(
     ]
 )
 
-# Gradient Boosting Confusion Matrix (TN=108, FP=18, FN=37, TP=357)
 GB_CM = np.array([[108, 18], [37, 357]])
 
-# Member 4 Prescriptive Tier Calibration (2018-2019 Test)
 PRESCRIPTIVE_TIERS = pd.DataFrame(
     [
         {"Tier": "Normal (P < 0.40)", "Test Weeks": 136, "Share %": 26.2, "Empirical Outbreak %": 22.1, "Avg Cases": 140.3},
@@ -117,8 +121,11 @@ PRESCRIPTIVE_TIERS = pd.DataFrame(
 def load_data():
     master = pd.read_csv("hfmd_master_unscaled.csv")
     master["week_start"] = pd.to_datetime(master["week_start"])
+    master["year"] = master["week_start"].dt.year
+    master["region_label"] = master["region"].map(REGION_LABELS).fillna(master["region"])
     try:
         locs = pd.read_csv("weather_location_reference.csv")
+        locs["region_label"] = locs["region"].map(REGION_LABELS).fillna(locs["region"])
     except FileNotFoundError:
         locs = pd.DataFrame()
     return master, locs
@@ -127,15 +134,24 @@ def load_data():
 df, locs_df = load_data()
 
 if "selected_region" not in st.session_state:
-    st.session_state.selected_region = "southern"
+    st.session_state.selected_region = "all_malaysia"
+
+min_d, max_d = df["week_start"].min().date(), df["week_start"].max().date()
+available_years = sorted(df["year"].unique().tolist())
+
+if "date_window" not in st.session_state:
+    st.session_state.date_window = (min_d, max_d)
+if "last_year_choice" not in st.session_state:
+    st.session_state.last_year_choice = "All Years"
 
 st.markdown("## HFMD Outbreak Prediction & Early Warning Dashboard (Malaysia)")
-st.caption("BIT34503 Data Science | UN SDG 3: Good Health & Well-Being | Group 4")
+st.caption("BIT34503 Data Science | UN SDG 3: Good Health & Well-Being | Group 4 (Regional Surveillance)")
 
-region_order = ["southern", "central", "northern", "east_coast", "borneo", "all_malaysia"]
+# Quick Region Buttons
+region_order = ["all_malaysia", "central", "borneo", "southern", "northern", "east_coast"]
 btn_cols = st.columns(len(region_order))
 for idx, reg in enumerate(region_order):
-    label = "All Malaysia" if reg == "all_malaysia" else reg.replace("_", " ").title()
+    label = "All Regions" if reg == "all_malaysia" else REGION_LABELS[reg]
     is_active = st.session_state.selected_region == reg
     if btn_cols[idx].button(
         label,
@@ -146,22 +162,57 @@ for idx, reg in enumerate(region_order):
         st.session_state.selected_region = reg
         st.rerun()
 
-min_d, max_d = df["week_start"].min().date(), df["week_start"].max().date()
-f_col1, f_col2, f_col3 = st.columns([2, 1, 1])
-with f_col1:
-    date_range = st.slider(
-        "Week Start Date Window",
+# Year Filter + Calendar Picker + Sensitivity + Line View
+f_year, f_cal, f_sens, f_mode = st.columns([1.0, 2.0, 1.0, 1.2])
+
+with f_year:
+    year_options = ["All Years"] + [str(y) for y in reversed(available_years)]
+    year_choice = st.selectbox("Year Filter", year_options, index=0)
+    if year_choice != st.session_state.last_year_choice:
+        st.session_state.last_year_choice = year_choice
+        if year_choice == "All Years":
+            st.session_state.date_window = (min_d, max_d)
+        else:
+            yr = int(year_choice)
+            yr_rows = df[df["year"] == yr]["week_start"]
+            st.session_state.date_window = (yr_rows.min().date(), yr_rows.max().date())
+        st.rerun()
+
+with f_cal:
+    picked_dates = st.date_input(
+        "Week Start Date Window (Calendar)",
+        value=st.session_state.date_window,
         min_value=min_d,
         max_value=max_d,
-        value=(min_d, max_d),
     )
-with f_col2:
-    sensitivity = st.slider("Alert Sensitivity Adjustment", 0.7, 1.3, 1.0, 0.05)
-with f_col3:
-    chart_mode = st.selectbox("Fever Chart View", ["Bars + Threshold Line", "Line + 4-Week Rolling Avg"])
 
-start_dt, end_dt = pd.to_datetime(date_range[0]), pd.to_datetime(date_range[1])
+with f_sens:
+    sensitivity = st.slider("Sensitivity", 0.7, 1.3, 1.0, 0.05)
+
+with f_mode:
+    chart_mode = st.selectbox("Line Chart Mode", ["Trend + Threshold", "Trend + 4-Wk Avg"])
+
+if isinstance(picked_dates, tuple) and len(picked_dates) == 2:
+    start_dt, end_dt = pd.to_datetime(picked_dates[0]), pd.to_datetime(picked_dates[1])
+elif isinstance(picked_dates, tuple) and len(picked_dates) == 1:
+    start_dt = end_dt = pd.to_datetime(picked_dates[0])
+else:
+    start_dt = end_dt = pd.to_datetime(picked_dates)
+
+if start_dt > end_dt:
+    start_dt, end_dt = end_dt, start_dt
+
 window_df = df[(df["week_start"] >= start_dt) & (df["week_start"] <= end_dt)].copy()
+
+# Descriptive totals across all regions for the selected Year/Window
+region_totals = (
+    window_df.groupby(["region", "region_label"], as_index=False)["hfmd_cases"]
+    .sum()
+    .sort_values("hfmd_cases", ascending=False)
+)
+total_window_cases = int(window_df["hfmd_cases"].sum()) if not window_df.empty else 0
+top_region_label = region_totals.iloc[0]["region_label"] if not region_totals.empty else "-"
+top_region_cases = int(region_totals.iloc[0]["hfmd_cases"]) if not region_totals.empty else 0
 
 active_reg = st.session_state.selected_region
 if active_reg == "all_malaysia":
@@ -175,52 +226,203 @@ if active_reg == "all_malaysia":
         )
         .sort_values("week_start")
     )
-    reg_title = "All Malaysia (5 Regions)"
+    reg_title = "All Regions (Malaysia)"
     base_upper = sum(v["upper"] for v in EDA_THRESHOLDS.values())
 else:
     reg_df = window_df[window_df["region"] == active_reg].sort_values("week_start")
-    reg_title = active_reg.replace("_", " ").title()
+    reg_title = REGION_LABELS[active_reg]
     base_upper = EDA_THRESHOLDS[active_reg]["upper"]
 
 warning_line = base_upper * sensitivity
-baseline_val = float(reg_df["hfmd_cases"].median()) if not reg_df.empty else 0.0
 latest_cases = int(reg_df["hfmd_cases"].iloc[-1]) if not reg_df.empty else 0
 latest_week = reg_df["week_start"].iloc[-1].strftime("%Y-%m-%d") if not reg_df.empty else "-"
 risk_pct = float(np.clip((latest_cases / warning_line) * 100.0, 0.0, 100.0)) if warning_line > 0 else 0.0
 
-k1, k2, k3, k4, k5 = st.columns(5)
-k1.metric("Active Region", reg_title)
-k2.metric("Latest Weekly Cases", f"{latest_cases:,}", f"Week: {latest_week}")
-k3.metric("Historical Median", f"{baseline_val:.1f}")
-k4.metric("1.5xIQR Threshold", f"{warning_line:.0f}")
-k5.metric("Outbreak Risk Index", f"{risk_pct:.1f}%")
+# Provisional forward projection (4 weeks ~ 1 month, 52 weeks ~ 1 year)
+avg_weekly_recent = float(reg_df["hfmd_cases"].tail(4).mean()) if not reg_df.empty else 0.0
+avg_weekly_window = float(reg_df["hfmd_cases"].mean()) if not reg_df.empty else 0.0
+pred_next_month = int(round(avg_weekly_recent * 4))
+pred_next_year = int(round(((avg_weekly_recent * 0.6) + (avg_weekly_window * 0.4)) * 52))
 
-tab1, tab2 = st.tabs(["1. Early Warning & Surveillance", "2. Diagnostic & ML Evaluation"])
+# Top KPI Cards
+k1, k2, k3, k4, k5 = st.columns(5)
+k1.metric("Total Cases (Window)", f"{total_window_cases:,}", f"Filter: {year_choice}")
+k2.metric("Highest Region", top_region_label, f"{top_region_cases:,} cases")
+k3.metric("Active View", reg_title, f"Latest: {latest_cases:,}")
+k4.metric("Est. Next Month (4 Wks)", f"{pred_next_month:,}", "Provisional trend")
+k5.metric("Est. Next Year (52 Wks)", f"{pred_next_year:,}", f"Risk: {risk_pct:.1f}%")
+
+# Descriptive & Predictive Summary Cards
+s_left, s_right = st.columns(2)
+with s_left:
+    st.markdown(
+        f"""
+        <div class="panel-card">
+            <strong>Descriptive Summary ({year_choice})</strong><br>
+            • Total HFMD cases across all 5 regions: <strong>{total_window_cases:,}</strong><br>
+            • Highest region: <strong>{top_region_label}</strong> ({top_region_cases:,} cases)<br>
+            • Active 1.5×IQR threshold ({reg_title}): <strong>{warning_line:.0f}</strong> weekly cases
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+with s_right:
+    st.markdown(
+        f"""
+        <div class="panel-card">
+            <strong>Predictive Outlook (Provisional Projection)</strong><br>
+            • Next-month (4-week) estimate: <strong>{pred_next_month:,}</strong> cases<br>
+            • Next-year (52-week) estimate: <strong>{pred_next_year:,}</strong> cases<br>
+            • Current outbreak risk score: <strong>{risk_pct:.1f}%</strong> (ref: GB 2018–19 ROC-AUC 0.9444)
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+tab1, tab2 = st.tabs(["1. Overview & Early Warning", "2. Diagnostic & ML Evaluation"])
 
 with tab1:
-    up_left, up_mid, up_right = st.columns([1.4, 1.0, 1.2])
+    # Row 1: Bar Chart (All Regions) + Donut Chart (Region Share %) + Risk Gauge & Alert
+    r1_bar, r1_donut, r1_alert = st.columns([1.3, 1.0, 1.1])
 
-    with up_left:
-        st.markdown('<div class="panel-card"><strong>Regional Weather & Surveillance Map</strong></div>', unsafe_allow_html=True)
-        if not locs_df.empty:
+    with r1_bar:
+        st.markdown('<div class="panel-card"><strong>Total Cases by Region (Bar Chart)</strong></div>', unsafe_allow_html=True)
+        fig_bar = px.bar(
+            region_totals,
+            x="region_label",
+            y="hfmd_cases",
+            text="hfmd_cases",
+            color="region_label",
+            labels={"region_label": "Region", "hfmd_cases": "Total Cases"},
+            color_discrete_sequence=["#3b82f6", "#f59e0b", "#10b981", "#a855f7", "#ef4444"],
+            template=PLOTLY_TEMPLATE,
+            height=300,
+        )
+        fig_bar.update_traces(texttemplate="%{text:,}", textposition="outside")
+        fig_bar.update_layout(showlegend=False, margin=dict(l=10, r=10, t=15, b=10))
+        st.plotly_chart(fig_bar, use_container_width=True)
+
+    with r1_donut:
+        st.markdown('<div class="panel-card"><strong>Case Share by Region (Donut Chart)</strong></div>', unsafe_allow_html=True)
+        fig_donut = px.pie(
+            region_totals,
+            names="region_label",
+            values="hfmd_cases",
+            hole=0.55,
+            template=PLOTLY_TEMPLATE,
+            height=300,
+            color_discrete_sequence=["#3b82f6", "#f59e0b", "#10b981", "#a855f7", "#ef4444"],
+        )
+        fig_donut.update_traces(textposition="outside", textinfo="percent+label")
+        fig_donut.update_layout(showlegend=False, margin=dict(l=10, r=10, t=15, b=10))
+        st.plotly_chart(fig_donut, use_container_width=True)
+
+    with r1_alert:
+        st.markdown('<div class="panel-card"><strong>Risk Gauge & Prescriptive Alert</strong></div>', unsafe_allow_html=True)
+        fig_gauge = go.Figure(
+            go.Indicator(
+                mode="gauge+number",
+                value=risk_pct,
+                number={"suffix": "%", "font": {"size": 24}},
+                gauge={
+                    "axis": {"range": [0, 100]},
+                    "bar": {"color": "#38bdf8"},
+                    "bgcolor": "#121417",
+                    "steps": [
+                        {"range": [0, 40], "color": "#14532d"},
+                        {"range": [40, 70], "color": "#78350f"},
+                        {"range": [70, 100], "color": "#7f1d1d"},
+                    ],
+                },
+            )
+        )
+        fig_gauge.update_layout(template=PLOTLY_TEMPLATE, height=165, margin=dict(l=10, r=10, t=10, b=0))
+        st.plotly_chart(fig_gauge, use_container_width=True)
+
+        if risk_pct >= 70:
+            st.markdown(
+                '<div class="alert-crit"><strong>OUTBREAK ALERT:</strong> Escalate to state health & preschool containment.</div>',
+                unsafe_allow_html=True,
+            )
+        elif risk_pct >= 40:
+            st.markdown(
+                '<div class="alert-mod"><strong>ADVISORY:</strong> Daily screening & hygiene audit at TASKA/TADIKA.</div>',
+                unsafe_allow_html=True,
+            )
+        else:
+            st.markdown(
+                '<div class="alert-low"><strong>NORMAL:</strong> Routine weekly surveillance in place.</div>',
+                unsafe_allow_html=True,
+            )
+
+    # Row 2: Line Chart (Trend Naik Turun) + Regional Station Map
+    r2_line, r2_map = st.columns([2.0, 1.0])
+
+    with r2_line:
+        st.markdown(f'<div class="panel-card"><strong>Weekly Case Trend (Line Chart) — {reg_title}</strong></div>', unsafe_allow_html=True)
+        fig_line = go.Figure()
+        fig_line.add_trace(
+            go.Scatter(
+                x=reg_df["week_start"],
+                y=reg_df["hfmd_cases"],
+                name="Weekly Cases",
+                mode="lines+markers",
+                marker=dict(size=3),
+                line=dict(color="#38bdf8", width=2.2),
+            )
+        )
+        if chart_mode == "Trend + Threshold":
+            fig_line.add_trace(
+                go.Scatter(
+                    x=reg_df["week_start"],
+                    y=[warning_line] * len(reg_df),
+                    name=f"Threshold ({warning_line:.0f})",
+                    mode="lines",
+                    line=dict(color="#ef4444", width=2, dash="dash"),
+                )
+            )
+        else:
+            roll4 = reg_df["hfmd_cases"].rolling(4, min_periods=1).mean()
+            fig_line.add_trace(
+                go.Scatter(
+                    x=reg_df["week_start"],
+                    y=roll4,
+                    name="4-Week Rolling Avg",
+                    mode="lines",
+                    line=dict(color="#fbbf24", width=2.5),
+                )
+            )
+        fig_line.update_layout(
+            template=PLOTLY_TEMPLATE,
+            height=300,
+            margin=dict(l=10, r=10, t=15, b=10),
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+            xaxis_title="Week Start",
+            yaxis_title="HFMD Cases",
+        )
+        st.plotly_chart(fig_line, use_container_width=True)
+
+    with r2_map:
+        st.markdown('<div class="panel-card"><strong>Regional Weather Stations</strong></div>', unsafe_allow_html=True)
+        if not locs_df.empty and not window_df.empty:
             latest_by_reg = (
                 window_df.sort_values("week_start")
-                .groupby("region", as_index=False)
-                .last()[["region", "hfmd_cases", "temperature_mean_c", "rainfall_mm"]]
+                .groupby(["region", "region_label"], as_index=False)["hfmd_cases"]
+                .sum()
             )
-            map_df = locs_df.merge(latest_by_reg, on="region", how="left")
+            map_df = locs_df.merge(latest_by_reg, on=["region", "region_label"], how="left")
             fig_map = px.scatter_geo(
                 map_df,
                 lat="latitude",
                 lon="longitude",
                 color="hfmd_cases",
                 size="hfmd_cases",
-                hover_name="region",
-                hover_data=["location_id", "temperature_mean_c", "rainfall_mm"],
+                hover_name="region_label",
+                hover_data=["location_id", "elevation"],
                 color_continuous_scale="YlOrRd",
-                size_max=22,
+                size_max=20,
                 template=PLOTLY_TEMPLATE,
-                height=290,
+                height=300,
             )
             fig_map.update_geos(
                 scope="asia",
@@ -236,159 +438,19 @@ with tab1:
             fig_map.update_layout(margin=dict(l=0, r=0, t=10, b=0))
             st.plotly_chart(fig_map, use_container_width=True)
         else:
-            st.info("Upload weather_location_reference.csv to enable the station map.")
-
-    with up_mid:
-        st.markdown('<div class="panel-card"><strong>Early Warning Risk Gauge</strong></div>', unsafe_allow_html=True)
-        fig_gauge = go.Figure(
-            go.Indicator(
-                mode="gauge+number",
-                value=risk_pct,
-                number={"suffix": "%", "font": {"size": 28}},
-                gauge={
-                    "axis": {"range": [0, 100]},
-                    "bar": {"color": "#38bdf8"},
-                    "bgcolor": "#121417",
-                    "steps": [
-                        {"range": [0, 40], "color": "#14532d"},
-                        {"range": [40, 70], "color": "#78350f"},
-                        {"range": [70, 100], "color": "#7f1d1d"},
-                    ],
-                    "threshold": {
-                        "line": {"color": "#f8fafc", "width": 3},
-                        "thickness": 0.8,
-                        "value": 70,
-                    },
-                },
-            )
-        )
-        fig_gauge.update_layout(
-            template=PLOTLY_TEMPLATE,
-            height=230,
-            margin=dict(l=15, r=15, t=20, b=10),
-        )
-        st.plotly_chart(fig_gauge, use_container_width=True)
-
-    with up_right:
-        st.markdown('<div class="panel-card"><strong>Prescriptive Decision Support (Member 4 Rules)</strong></div>', unsafe_allow_html=True)
-        if risk_pct >= 70:
-            st.markdown(
-                """
-                <div class="alert-crit">
-                    <strong>TIER 3: OUTBREAK ALERT (Risk >= 70%)</strong><br>
-                    • Escalate red alert to state epidemiologists & MOH dashboard.<br>
-                    • Deploy mobile health inspection teams.<br>
-                    • Enforce 10-day quarantine/closure of affected preschools (Act 342).
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-        elif risk_pct >= 40:
-            st.markdown(
-                """
-                <div class="alert-mod">
-                    <strong>TIER 2: ADVISORY (40% <= Risk < 70%)</strong><br>
-                    • Trigger SMS/email advisory to childcare (TASKA/TADIKA) operators.<br>
-                    • Mandate daily morning temperature & hand/mouth screening.<br>
-                    • Audit chlorine disinfectant stock.
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-        else:
-            st.markdown(
-                """
-                <div class="alert-low">
-                    <strong>TIER 1: NORMAL (Risk < 40%)</strong><br>
-                    • Automated weekly notification to District Health Offices.<br>
-                    • Maintain baseline hygiene reminders at nurseries & preschools.
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-
-    low_left, low_right = st.columns([2.0, 1.0])
-    with low_left:
-        st.markdown(f'<div class="panel-card"><strong>Longitudinal Fever Chart — {reg_title}</strong></div>', unsafe_allow_html=True)
-        fig_trend = go.Figure()
-        if chart_mode == "Bars + Threshold Line":
-            fig_trend.add_trace(
-                go.Bar(
-                    x=reg_df["week_start"],
-                    y=reg_df["hfmd_cases"],
-                    name="Weekly Cases",
-                    marker_color="#3b82f6",
-                )
-            )
-            fig_trend.add_trace(
-                go.Scatter(
-                    x=reg_df["week_start"],
-                    y=[warning_line] * len(reg_df),
-                    name=f"Threshold ({warning_line:.0f})",
-                    mode="lines",
-                    line=dict(color="#ef4444", width=2.5, dash="dash"),
-                )
-            )
-        else:
-            rolling_avg = reg_df["hfmd_cases"].rolling(4, min_periods=1).mean()
-            fig_trend.add_trace(
-                go.Scatter(
-                    x=reg_df["week_start"],
-                    y=reg_df["hfmd_cases"],
-                    name="Weekly Cases",
-                    mode="lines",
-                    line=dict(color="#38bdf8", width=2),
-                )
-            )
-            fig_trend.add_trace(
-                go.Scatter(
-                    x=reg_df["week_start"],
-                    y=rolling_avg,
-                    name="4-Week Rolling Avg",
-                    mode="lines",
-                    line=dict(color="#fbbf24", width=2.5),
-                )
-            )
-        fig_trend.update_layout(
-            template=PLOTLY_TEMPLATE,
-            height=300,
-            margin=dict(l=10, r=10, t=20, b=10),
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-            xaxis_title="Week Start",
-            yaxis_title="HFMD Cases",
-        )
-        st.plotly_chart(fig_trend, use_container_width=True)
-
-    with low_right:
-        st.markdown('<div class="panel-card"><strong>Regional Case Share (Selected Window)</strong></div>', unsafe_allow_html=True)
-        donut_df = window_df.groupby("region", as_index=False)["hfmd_cases"].sum()
-        donut_df["region_label"] = donut_df["region"].str.replace("_", " ").str.title()
-        fig_donut = px.pie(
-            donut_df,
-            names="region_label",
-            values="hfmd_cases",
-            hole=0.55,
-            template=PLOTLY_TEMPLATE,
-            height=300,
-            color_discrete_sequence=["#3b82f6", "#f59e0b", "#10b981", "#ef4444", "#a855f7"],
-        )
-        fig_donut.update_traces(textposition="outside", textinfo="percent+label")
-        fig_donut.update_layout(showlegend=False, margin=dict(l=10, r=10, t=20, b=10))
-        st.plotly_chart(fig_donut, use_container_width=True)
+            st.info("Upload weather_location_reference.csv to show stations.")
 
 with tab2:
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Best Model", "Gradient Boosting", "CV AUC: 0.9081")
-    m2.metric("Test ROC-AUC", "0.9444", "LogReg AUC: 0.9539")
-    m3.metric("Precision / Recall", "95.20% / 90.61%", "F1-Score: 0.9285")
+    m1.metric("Recommended Model", "Gradient Boosting", "CV AUC: 0.9081")
+    m2.metric("Test ROC-AUC", "0.9444", "LogReg: 0.9539")
+    m3.metric("Precision / Recall", "95.20% / 90.61%", "F1: 0.9285")
     m4.metric("Holdout Accuracy", "89.42%", "357 TP / 37 FN")
 
-    st.markdown('<div class="panel-card"><strong>Supervised Model Comparison (2018–2019 Holdout, n=520)</strong></div>', unsafe_allow_html=True)
     st.dataframe(ML_METRICS, use_container_width=True, hide_index=True)
 
     c_left, c_right = st.columns([1.0, 1.4])
     with c_left:
-        st.markdown('<div class="panel-card"><strong>Gradient Boosting Confusion Matrix</strong></div>', unsafe_allow_html=True)
         fig_cm = px.imshow(
             GB_CM,
             x=["Pred: Normal", "Pred: Outbreak"],
@@ -398,12 +460,10 @@ with tab2:
             template=PLOTLY_TEMPLATE,
             height=290,
         )
-        fig_cm.update_layout(margin=dict(l=10, r=10, t=10, b=10))
+        fig_cm.update_layout(margin=dict(l=10, r=10, t=15, b=10))
         st.plotly_chart(fig_cm, use_container_width=True)
 
     with c_right:
-        st.markdown('<div class="panel-card"><strong>Prescriptive Tier Calibration (2018–2019 Test)</strong></div>', unsafe_allow_html=True)
-        st.dataframe(PRESCRIPTIVE_TIERS, use_container_width=True, hide_index=True)
         fig_tier = px.bar(
             PRESCRIPTIVE_TIERS,
             x="Tier",
@@ -412,8 +472,8 @@ with tab2:
             color="Tier",
             color_discrete_sequence=["#10b981", "#f59e0b", "#ef4444"],
             template=PLOTLY_TEMPLATE,
-            height=205,
+            height=290,
         )
         fig_tier.update_traces(texttemplate="%{text:.1f}%", textposition="outside")
-        fig_tier.update_layout(showlegend=False, yaxis_range=[0, 115], margin=dict(l=10, r=10, t=10, b=10))
+        fig_tier.update_layout(showlegend=False, yaxis_range=[0, 115], margin=dict(l=10, r=10, t=15, b=10))
         st.plotly_chart(fig_tier, use_container_width=True)
