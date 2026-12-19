@@ -226,10 +226,16 @@ if active_reg == "all_malaysia":
         )
         .sort_values("week_start")
     )
+    full_hist_df = (
+        df.groupby("week_start", as_index=False)["hfmd_cases"]
+        .sum()
+        .sort_values("week_start")
+    )
     reg_title = "All Regions (Malaysia)"
     base_upper = sum(v["upper"] for v in EDA_THRESHOLDS.values())
 else:
     reg_df = window_df[window_df["region"] == active_reg].sort_values("week_start")
+    full_hist_df = df[df["region"] == active_reg][["week_start", "hfmd_cases"]].sort_values("week_start")
     reg_title = REGION_LABELS[active_reg]
     base_upper = EDA_THRESHOLDS[active_reg]["upper"]
 
@@ -355,101 +361,98 @@ with tab1:
                 unsafe_allow_html=True,
             )
 
-    # Row 2: Line Chart (Trend Naik Turun) + Regional Station Map
+    # Row 2: Line Chart (Trend Naik Turun sampai 2027) + Regional Station Map
     r2_line, r2_map = st.columns([2.0, 1.0])
 
-   with r2_line:
-    st.markdown(f'<div class="panel-card"><strong>Weekly Case Trend & Projection to 2027 — {reg_title}</strong></div>', unsafe_allow_html=True)
-    fig_line = go.Figure()
-
-    # 1. Actual historical data (2009–2019)
-    fig_line.add_trace(
-        go.Scatter(
-            x=reg_df["week_start"],
-            y=reg_df["hfmd_cases"],
-            name="Actual Cases (2009–2019)",
-            mode="lines",
-            line=dict(color="#38bdf8", width=2.2),
+    with r2_line:
+        st.markdown(
+            f'<div class="panel-card"><strong>Weekly Case Trend & Projection to 2027 — {reg_title}</strong></div>',
+            unsafe_allow_html=True,
         )
-    )
+        fig_line = go.Figure()
 
-    # 2. Threshold or 4-week rolling average on actual data
-    if chart_mode == "Trend + Threshold":
         fig_line.add_trace(
             go.Scatter(
                 x=reg_df["week_start"],
-                y=[warning_line] * len(reg_df),
-                name=f"Threshold ({warning_line:.0f})",
+                y=reg_df["hfmd_cases"],
+                name="Actual Cases (Selected Window)",
                 mode="lines",
-                line=dict(color="#ef4444", width=2, dash="dash"),
-            )
-        )
-    else:
-        roll4 = reg_df["hfmd_cases"].rolling(4, min_periods=1).mean()
-        fig_line.add_trace(
-            go.Scatter(
-                x=reg_df["week_start"],
-                y=roll4,
-                name="4-Week Rolling Avg",
-                mode="lines",
-                line=dict(color="#fbbf24", width=2.5),
+                line=dict(color="#38bdf8", width=2.2),
             )
         )
 
-    # 3. Provisional forecast extension from last data date through 2027
-    if not reg_df.empty:
-        last_date = reg_df["week_start"].max()
-        future_dates = pd.date_range(
-            start=last_date + pd.Timedelta(days=7),
-            end="2027-12-31",
-            freq="W-MON",
-        )
-        # Seasonal week-of-year average from selected history
-        tmp = reg_df.copy()
-        tmp["woy"] = tmp["week_start"].dt.isocalendar().week.astype(int)
-        seasonal_avg = tmp.groupby("woy")["hfmd_cases"].mean()
-        overall_avg = float(reg_df["hfmd_cases"].mean())
-
-        future_woy = future_dates.isocalendar().week.astype(int)
-        future_cases = [round(float(seasonal_avg.get(w, overall_avg)), 1) for w in future_woy]
-
-        # Connect smoothly from the last actual point
-        proj_x = [last_date] + list(future_dates)
-        proj_y = [float(reg_df["hfmd_cases"].iloc[-1])] + future_cases
-
-        fig_line.add_trace(
-            go.Scatter(
-                x=proj_x,
-                y=proj_y,
-                name="Projected (Seasonal Avg, 2020–2027)",
-                mode="lines",
-                line=dict(color="#a855f7", width=2, dash="dot"),
-            )
-        )
-
-        # Extend threshold line through 2027 as well
         if chart_mode == "Trend + Threshold":
             fig_line.add_trace(
                 go.Scatter(
-                    x=[last_date, pd.Timestamp("2027-12-31")],
-                    y=[warning_line, warning_line],
-                    name="Threshold (Projected)",
+                    x=reg_df["week_start"],
+                    y=[warning_line] * len(reg_df),
+                    name=f"Threshold ({warning_line:.0f})",
                     mode="lines",
-                    showlegend=False,
-                    line=dict(color="#ef4444", width=1.5, dash="dash"),
+                    line=dict(color="#ef4444", width=2, dash="dash"),
+                )
+            )
+        else:
+            roll4 = reg_df["hfmd_cases"].rolling(4, min_periods=1).mean()
+            fig_line.add_trace(
+                go.Scatter(
+                    x=reg_df["week_start"],
+                    y=roll4,
+                    name="4-Week Rolling Avg",
+                    mode="lines",
+                    line=dict(color="#fbbf24", width=2.5),
                 )
             )
 
-    fig_line.update_layout(
-        template=PLOTLY_TEMPLATE,
-        height=320,
-        margin=dict(l=10, r=10, t=20, b=10),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-        xaxis_title="Week Start",
-        yaxis_title="HFMD Cases",
-        xaxis_range=["2009-01-01", "2027-12-31"],
-    )
-    st.plotly_chart(fig_line, use_container_width=True)
+        if not full_hist_df.empty:
+            last_date = full_hist_df["week_start"].max()
+            future_dates = pd.date_range(
+                start=last_date + pd.Timedelta(days=7),
+                end="2027-12-31",
+                freq="W-MON",
+            )
+            tmp = full_hist_df.copy()
+            tmp["woy"] = tmp["week_start"].dt.isocalendar().week.astype(int)
+            seasonal_avg = tmp.groupby("woy")["hfmd_cases"].mean()
+            overall_avg = float(full_hist_df["hfmd_cases"].mean())
+
+            future_woy = future_dates.isocalendar().week.astype(int)
+            future_cases = [round(float(seasonal_avg.get(w, overall_avg)), 1) for w in future_woy]
+
+            proj_x = [last_date] + list(future_dates)
+            proj_y = [float(full_hist_df["hfmd_cases"].iloc[-1])] + future_cases
+
+            fig_line.add_trace(
+                go.Scatter(
+                    x=proj_x,
+                    y=proj_y,
+                    name="Projected (Seasonal Avg, 2020–2027)",
+                    mode="lines",
+                    line=dict(color="#a855f7", width=2, dash="dot"),
+                )
+            )
+
+            if chart_mode == "Trend + Threshold":
+                fig_line.add_trace(
+                    go.Scatter(
+                        x=[last_date, pd.Timestamp("2027-12-31")],
+                        y=[warning_line, warning_line],
+                        name="Threshold (Projected)",
+                        mode="lines",
+                        showlegend=False,
+                        line=dict(color="#ef4444", width=1.5, dash="dash"),
+                    )
+                )
+
+        fig_line.update_layout(
+            template=PLOTLY_TEMPLATE,
+            height=320,
+            margin=dict(l=10, r=10, t=20, b=10),
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+            xaxis_title="Week Start",
+            yaxis_title="HFMD Cases",
+            xaxis_range=["2009-01-01", "2027-12-31"],
+        )
+        st.plotly_chart(fig_line, use_container_width=True)
 
     with r2_map:
         st.markdown('<div class="panel-card"><strong>Regional Weather Stations</strong></div>', unsafe_allow_html=True)
@@ -471,7 +474,7 @@ with tab1:
                 color_continuous_scale="YlOrRd",
                 size_max=20,
                 template=PLOTLY_TEMPLATE,
-                height=300,
+                height=320,
             )
             fig_map.update_geos(
                 scope="asia",
